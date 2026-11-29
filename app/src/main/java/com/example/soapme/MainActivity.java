@@ -9,13 +9,16 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
-import android.content.BroadcastReceiver;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
@@ -42,36 +45,53 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int PERMISSION_REQUEST_CODE = 101;
     private static final String TAG = "BluetoothTracker";
+    private static final long SCAN_PERIOD = 10000; // Stops scanning after 10 seconds
 
     private BluetoothAdapter bluetoothAdapter;
+    private BluetoothLeScanner bluetoothLeScanner;
     private BluetoothGatt bluetoothGatt;
     private TextView statusTextView;
+    private TextView dataTextView;
+    private Button connectButton;
+    private boolean isScanning = false;
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
-    // Required UUIDs placeholders
-    private static final UUID SERVICE_UUID = UUID.fromString("00000000-0000-0000-0000-000000000000");
-    private static final UUID CHARACTERISTIC_UUID = UUID.fromString("00000000-0000-0000-0000-000000000000");
+    // Required UUIDs matched with Arduino sketch
+    private static final UUID SERVICE_UUID = UUID.fromString("4A910001-B5A3-F393-E0A9-E50E24DCCA9E");
+    private static final UUID CHARACTERISTIC_UUID = UUID.fromString("4A910002-B5A3-F393-E0A9-E50E24DCCA9E");
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
-    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+    private final ScanCallback leScanCallback = new ScanCallback() {
         @Override
-        public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (BluetoothDevice.ACTION_FOUND.equals(action)) {
-                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                if (device != null) {
+        public void onScanResult(int callbackType, ScanResult result) {
+            super.onScanResult(callbackType, result);
+            BluetoothDevice device = result.getDevice();
+            if (device != null) {
+                try {
                     String name = device.getName();
                     String address = device.getAddress();
-                    Log.d(TAG, "Discovered device: " + name + " [" + address + "]");
-                    if (name != null && name.contains("MG24")) {
-                        Log.d(TAG, "MG24 Found! Initiating auto-connection...");
+                    Log.d(TAG, "Discovered BLE device: " + name + " [" + address + "]");
+                    if (name != null && name.contains("SoapTracker")) {
+                        Log.d(TAG, "Target BLE device found! Connecting...");
+                        stopScanning();
                         connectToDevice(device);
                     }
+                } catch (SecurityException e) {
+                    Log.e(TAG, "Permission missing during scan result processing", e);
                 }
-            } else if (BluetoothAdapter.ACTION_DISCOVERY_STARTED.equals(action)) {
-                Log.d(TAG, "Bluetooth discovery started.");
-            } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
-                Log.d(TAG, "Bluetooth discovery finished.");
             }
+        }
+
+        @Override
+        public void onBatchScanResults(List<ScanResult> results) {
+            super.onBatchScanResults(results);
+        }
+
+        @Override
+        public void onScanFailed(int errorCode) {
+            super.onScanFailed(errorCode);
+            Log.e(TAG, "BLE Scan Failed with code: " + errorCode);
+            runOnUiThread(() -> statusTextView.setText("Scan failed. Code: " + errorCode));
         }
     };
 
@@ -82,7 +102,11 @@ public class MainActivity extends AppCompatActivity {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     Log.i(TAG, "Connected to GATT server. Attempting to discover services...");
                     runOnUiThread(() -> statusTextView.setText("Connected!"));
-                    gatt.discoverServices();
+                    try {
+                        gatt.discoverServices();
+                    } catch (SecurityException e) {
+                        Log.e(TAG, "Security exception when discovering services", e);
+                    }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.i(TAG, "Disconnected from GATT server.");
                     runOnUiThread(() -> statusTextView.setText("Disconnected!"));
@@ -102,12 +126,16 @@ public class MainActivity extends AppCompatActivity {
                 if (service != null) {
                     BluetoothGattCharacteristic characteristic = service.getCharacteristic(CHARACTERISTIC_UUID);
                     if (characteristic != null) {
-                        gatt.setCharacteristicNotification(characteristic, true);
-                        android.bluetooth.BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID);
-                        if (descriptor != null) {
-                            descriptor.setValue(android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                            gatt.writeDescriptor(descriptor);
-                            runOnUiThread(() -> statusTextView.setText("Connected to device.\nReceiving dynamic updates..."));
+                        try {
+                            gatt.setCharacteristicNotification(characteristic, true);
+                            android.bluetooth.BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID);
+                            if (descriptor != null) {
+                                descriptor.setValue(android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                                gatt.writeDescriptor(descriptor);
+                                runOnUiThread(() -> statusTextView.setText("Connected to device.\nReceiving dynamic updates..."));
+                            }
+                        } catch (SecurityException e) {
+                            Log.e(TAG, "Permission error enabling notifications", e);
                         }
                     } else {
                         Log.e(TAG, "Required characteristic not found on target device");
@@ -126,7 +154,7 @@ public class MainActivity extends AppCompatActivity {
                 byte[] dataBytes = characteristic.getValue();
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data updated from device: " + receivedString);
-                runOnUiThread(() -> statusTextView.setText("Sensor Value:\n" + receivedString));
+                runOnUiThread(() -> dataTextView.setText(receivedString));
             }
         }
 
@@ -136,7 +164,7 @@ public class MainActivity extends AppCompatActivity {
                 byte[] dataBytes = characteristic.getValue();
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data read from device: " + receivedString);
-                runOnUiThread(() -> statusTextView.setText("Read Data:\n" + receivedString));
+                runOnUiThread(() -> dataTextView.setText(receivedString));
             }
         }
     };
@@ -153,56 +181,121 @@ public class MainActivity extends AppCompatActivity {
         });
 
         statusTextView = findViewById(R.id.statusTextView);
+        dataTextView = findViewById(R.id.dataTextView);
+        connectButton = findViewById(R.id.connectbutton);
 
         BluetoothManager bluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bluetoothManager != null) {
             bluetoothAdapter = bluetoothManager.getAdapter();
+            if (bluetoothAdapter != null) {
+                bluetoothLeScanner = bluetoothAdapter.getBluetoothLeScanner();
+            }
         }
 
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(BluetoothDevice.ACTION_FOUND);
-        filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED);
-        filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
-        registerReceiver(receiver, filter);
-
-        Button button = (Button) findViewById(R.id.connectbutton);
-        button.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openNativeBluetoothSettings();
+        connectButton.setOnClickListener(v -> {
+            if (hasRequiredPermissions()) {
+                startScanning();
+            } else {
+                requestRequiredPermissions();
             }
         });
     }
 
-    private void openNativeBluetoothSettings() {
-        Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(intent);
+    private void startScanning() {
+        if (isScanning || bluetoothLeScanner == null) return;
+
+        handler.postDelayed(this::stopScanning, SCAN_PERIOD);
+
+        isScanning = true;
+        try {
+            bluetoothLeScanner.startScan(leScanCallback);
+            statusTextView.setText("Scanning...");
+        } catch (SecurityException e) {
+            Log.e(TAG, "Security exception when starting BLE scan", e);
+            statusTextView.setText("Permission denied");
+        }
+    }
+
+    private void stopScanning() {
+        if (!isScanning || bluetoothLeScanner == null) return;
+
+        isScanning = false;
+        try {
+            bluetoothLeScanner.stopScan(leScanCallback);
+            if (statusTextView.getText().toString().equals("Scanning...")) {
+                statusTextView.setText("Scan stopped.");
+            }
+        } catch (SecurityException e) {
+            Log.e(TAG, "Security exception when stopping BLE scan", e);
+        }
     }
 
     private void connectToDevice(BluetoothDevice device) {
         closeGatt();
-        bluetoothGatt = device.connectGatt(this, false, gattCallback);
+        try {
+            bluetoothGatt = device.connectGatt(this, false, gattCallback);
+            statusTextView.setText("Connecting...");
+        } catch (SecurityException e) {
+            Log.e(TAG, "Security exception when connecting to device", e);
+        }
     }
 
     private void closeGatt() {
         if (bluetoothGatt == null) return;
-        bluetoothGatt.close();
+        try {
+            bluetoothGatt.close();
+        } catch (SecurityException e) {
+            Log.e(TAG, "Security exception when closing GATT client", e);
+        }
         bluetoothGatt = null;
     }
 
-    private boolean hasPermissions() {
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    private boolean hasRequiredPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        } else {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+    }
+
+    private void requestRequiredPermissions() {
+        List<String> listPermissionsNeeded = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listPermissionsNeeded.add(Manifest.permission.BLUETOOTH_SCAN);
+            listPermissionsNeeded.add(Manifest.permission.BLUETOOTH_CONNECT);
+        } else {
+            listPermissionsNeeded.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+
+        ActivityCompat.requestPermissions(this,
+                listPermissionsNeeded.toArray(new String[0]),
+                PERMISSION_REQUEST_CODE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            boolean allGranted = true;
+            for (int result : grantResults) {
+                if (result != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
+            }
+            if (allGranted) {
+                startScanning();
+            } else {
+                Toast.makeText(this, "Bluetooth scan permissions are required to discover devices.", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
+        stopScanning();
         closeGatt();
-        try {
-            unregisterReceiver(receiver);
-        } catch (IllegalArgumentException e) {
-            Log.w(TAG, "Receiver already unregistered or not registered");
-        }
         super.onDestroy();
     }
 }
