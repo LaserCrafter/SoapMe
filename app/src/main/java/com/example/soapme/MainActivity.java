@@ -101,9 +101,11 @@ public class MainActivity extends AppCompatActivity {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     Log.i(TAG, "Connected to GATT server. Attempting to discover services...");
-                    runOnUiThread(() -> statusTextView.setText("Connected!"));
+                    runOnUiThread(() -> statusTextView.setText("Connected! Negotiating MTU..."));
                     try {
-                        gatt.discoverServices();
+                        if (!gatt.requestMtu(64)) {
+                            gatt.discoverServices();
+                        }
                     } catch (SecurityException e) {
                         Log.e(TAG, "Security exception when discovering services", e);
                     }
@@ -116,6 +118,16 @@ public class MainActivity extends AppCompatActivity {
                 Log.e(TAG, "GATT Connection failed with status code: " + status);
                 runOnUiThread(() -> statusTextView.setText("Connection failed. Error Code: " + status));
                 closeGatt();
+            }
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            Log.i(TAG, "MTU changed to " + mtu);
+            try {
+                gatt.discoverServices();
+            } catch (SecurityException e) {
+                Log.e(TAG, "Security exception when discovering services", e);
             }
         }
 
@@ -155,6 +167,7 @@ public class MainActivity extends AppCompatActivity {
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data updated from device: " + receivedString);
                 runOnUiThread(() -> dataTextView.setText(receivedString));
+                parseAndHandleNotification(receivedString);
             }
         }
 
@@ -165,15 +178,45 @@ public class MainActivity extends AppCompatActivity {
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data read from device: " + receivedString);
                 runOnUiThread(() -> dataTextView.setText(receivedString));
+                parseAndHandleNotification(receivedString);
             }
         }
     };
+
+    private boolean isLowSoapNotificationActive = false;
+
+    private void parseAndHandleNotification(String payload) {
+        if (payload == null || payload.trim().isEmpty()) return;
+        try {
+            String[] parts = payload.trim().split(",");
+            if (parts.length >= 6) {
+                int totalPumps = Integer.parseInt(parts[0].trim());
+                int pumpsRemaining = Integer.parseInt(parts[1].trim());
+                float percentRemaining = Float.parseFloat(parts[3].trim());
+                float fluidRemainingOz = Float.parseFloat(parts[4].trim());
+                boolean lowSoapAlert = "1".equals(parts[5].trim());
+
+                if (lowSoapAlert) {
+                    boolean alertUser = !isLowSoapNotificationActive;
+                    isLowSoapNotificationActive = true;
+                    LowSoapNotificationHelper.showOrUpdateNotification(
+                            this, percentRemaining, fluidRemainingOz, totalPumps, pumpsRemaining, alertUser);
+                } else {
+                    isLowSoapNotificationActive = false;
+                    LowSoapNotificationHelper.dismiss(this);
+                }
+            }
+        } catch (NumberFormatException e) {
+            Log.e(TAG, "Error parsing payload for notification: " + payload, e);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.enableEdgeToEdge(getWindow());
         setContentView(R.layout.activity_main);
+        LowSoapNotificationHelper.createNotificationChannel(this);
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
@@ -251,12 +294,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean hasRequiredPermissions() {
+        boolean hasBluetooth = false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+            hasBluetooth = ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
                     ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
         } else {
-            return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            hasBluetooth = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         }
+        boolean hasNotification = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasNotification = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        }
+        return hasBluetooth && hasNotification;
     }
 
     private void requestRequiredPermissions() {
@@ -266,6 +315,9 @@ public class MainActivity extends AppCompatActivity {
             listPermissionsNeeded.add(Manifest.permission.BLUETOOTH_CONNECT);
         } else {
             listPermissionsNeeded.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listPermissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS);
         }
 
         ActivityCompat.requestPermissions(this,
