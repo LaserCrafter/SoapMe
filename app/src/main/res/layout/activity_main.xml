@@ -16,27 +16,25 @@
         android:textColor="#757575"
         android:padding="8dp"
         android:gravity="center"
-        app:layout_constraintBottom_toTopOf="@+id/dataTextView"
+        app:layout_constraintBottom_toTopOf="@+id/statusTextView"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintVertical_chainStyle="packed" />
-
 
     <TextView
         android:id="@+id/statusTextView"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Waiting for device to connect..."
-        android:textSize="24sp"
+        android:textSize="16sp"
         android:textColor="#757575"
         android:padding="8dp"
         android:gravity="center"
         app:layout_constraintBottom_toTopOf="@+id/dataTextView"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_chainStyle="packed" />
+        app:layout_constraintTop_toBottomOf="@+id/TextView" />
 
     <!-- Numerical Real-Time Data Display -->
     <TextView
@@ -49,21 +47,74 @@
         android:textColor="#000"
         android:padding="16dp"
         android:gravity="center"
-        app:layout_constraintBottom_toTopOf="@+id/connectbutton"
+        app:layout_constraintBottom_toTopOf="@+id/configLayout"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/statusTextView" />
 
-    <!-- Connection Trigger Action -->
-    <Button
-        android:id="@+id/connectbutton"
-        android:layout_width="wrap_content"
+    <!-- Configuration Panel to replace reliance on External Apps -->
+    <LinearLayout
+        android:id="@+id/configLayout"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Connect to device"
-        android:backgroundTint="#000"
+        android:orientation="vertical"
+        android:padding="16dp"
+        app:layout_constraintBottom_toTopOf="@+id/buttonContainer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/dataTextView">
+
+        <EditText
+            android:id="@+id/capacityInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Bottle Capacity (oz) e.g. 32.0"
+            android:inputType="numberDecimal" />
+
+        <EditText
+            android:id="@+id/pumpInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Pump Dosage (oz) e.g. 0.10"
+            android:inputType="numberDecimal" />
+
+        <Button
+            android:id="@+id/saveConfigButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Apply Configuration"
+            android:backgroundTint="#3F51B5" />
+    </LinearLayout>
+
+    <!-- Horizontally Aligned Button Container -->
+    <LinearLayout
+        android:id="@+id/buttonContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="16dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/dataTextView" />
+        app:layout_constraintTop_toBottomOf="@+id/configLayout">
+
+        <Button
+            android:id="@+id/connectbutton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Connect"
+            android:backgroundTint="#000"
+            android:layout_marginEnd="8dp" />
+
+        <Button
+            android:id="@+id/resetbutton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Reset Data"
+            android:backgroundTint="#000"
+            android:layout_marginStart="8dp" />
+    </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

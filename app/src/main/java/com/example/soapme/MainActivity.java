@@ -15,6 +15,7 @@ import android.bluetooth.le.ScanResult;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -53,12 +54,14 @@ public class MainActivity extends AppCompatActivity {
     private TextView statusTextView;
     private TextView dataTextView;
     private Button connectButton;
+    private Button resetButton;
     private boolean isScanning = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     // Required UUIDs matched with Arduino sketch
     private static final UUID SERVICE_UUID = UUID.fromString("4A910001-B5A3-F393-E0A9-E50E24DCCA9E");
     private static final UUID CHARACTERISTIC_UUID = UUID.fromString("4A910002-B5A3-F393-E0A9-E50E24DCCA9E");
+    private static final UUID CONFIG_CHARACTERISTIC_UUID = UUID.fromString("4A910003-B5A3-F393-E0A9-E50E24DCCA9E");
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private final ScanCallback leScanCallback = new ScanCallback() {
@@ -111,12 +114,18 @@ public class MainActivity extends AppCompatActivity {
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.i(TAG, "Disconnected from GATT server.");
-                    runOnUiThread(() -> statusTextView.setText("Disconnected!"));
+                    runOnUiThread(() -> {
+                        statusTextView.setText("Disconnected!");
+                        resetButton.setEnabled(false);
+                    });
                     closeGatt();
                 }
             } else {
                 Log.e(TAG, "GATT Connection failed with status code: " + status);
-                runOnUiThread(() -> statusTextView.setText("Connection failed. Error Code: " + status));
+                runOnUiThread(() -> {
+                    statusTextView.setText("Connection failed. Error Code: " + status);
+                    resetButton.setEnabled(false);
+                });
                 closeGatt();
             }
         }
@@ -144,7 +153,10 @@ public class MainActivity extends AppCompatActivity {
                             if (descriptor != null) {
                                 descriptor.setValue(android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
                                 gatt.writeDescriptor(descriptor);
-                                runOnUiThread(() -> statusTextView.setText("Connected to device.\nReceiving dynamic updates..."));
+                                runOnUiThread(() -> {
+                                    statusTextView.setText("Connected to device.\nReceiving dynamic updates...");
+                                    resetButton.setEnabled(true);
+                                });
                             }
                         } catch (SecurityException e) {
                             Log.e(TAG, "Permission error enabling notifications", e);
@@ -166,7 +178,6 @@ public class MainActivity extends AppCompatActivity {
                 byte[] dataBytes = characteristic.getValue();
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data updated from device: " + receivedString);
-                runOnUiThread(() -> dataTextView.setText(receivedString));
                 parseAndHandleNotification(receivedString);
             }
         }
@@ -177,7 +188,6 @@ public class MainActivity extends AppCompatActivity {
                 byte[] dataBytes = characteristic.getValue();
                 String receivedString = new String(dataBytes);
                 Log.d(TAG, "Data read from device: " + receivedString);
-                runOnUiThread(() -> dataTextView.setText(receivedString));
                 parseAndHandleNotification(receivedString);
             }
         }
@@ -195,6 +205,9 @@ public class MainActivity extends AppCompatActivity {
                 float percentRemaining = Float.parseFloat(parts[3].trim());
                 float fluidRemainingOz = Float.parseFloat(parts[4].trim());
                 boolean lowSoapAlert = "1".equals(parts[5].trim());
+
+                // Display total pumps to the user clearly
+                runOnUiThread(() -> dataTextView.setText(String.valueOf(totalPumps)));
 
                 if (lowSoapAlert) {
                     boolean alertUser = !isLowSoapNotificationActive;
@@ -226,6 +239,8 @@ public class MainActivity extends AppCompatActivity {
         statusTextView = findViewById(R.id.statusTextView);
         dataTextView = findViewById(R.id.dataTextView);
         connectButton = findViewById(R.id.connectbutton);
+        resetButton = findViewById(R.id.resetbutton);
+        resetButton.setEnabled(false);
 
         BluetoothManager bluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bluetoothManager != null) {
@@ -237,11 +252,52 @@ public class MainActivity extends AppCompatActivity {
 
         connectButton.setOnClickListener(v -> {
             if (hasRequiredPermissions()) {
-                startScanning();
+                if (isLocationServiceEnabled()) {
+                    startScanning();
+                } else {
+                    Toast.makeText(this, "Please enable Location Services to scan for BLE devices.", Toast.LENGTH_LONG).show();
+                    Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+                    startActivity(intent);
+                }
             } else {
                 requestRequiredPermissions();
             }
         });
+
+        resetButton.setOnClickListener(v -> {
+            sendResetCommand();
+        });
+    }
+
+    private boolean isLocationServiceEnabled() {
+        LocationManager locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (locationManager != null) {
+            return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        }
+        return false;
+    }
+
+    private void sendResetCommand() {
+        if (bluetoothGatt == null) return;
+        BluetoothGattService service = bluetoothGatt.getService(SERVICE_UUID);
+        if (service != null) {
+            BluetoothGattCharacteristic configChar = service.getCharacteristic(CONFIG_CHARACTERISTIC_UUID);
+            if (configChar != null) {
+                try {
+                    configChar.setValue("RESET");
+                    bluetoothGatt.writeCharacteristic(configChar);
+                    Log.i(TAG, "Sent RESET command to device.");
+                    Toast.makeText(this, "Reset command sent!", Toast.LENGTH_SHORT).show();
+                } catch (SecurityException e) {
+                    Log.e(TAG, "Permission error writing config characteristic", e);
+                }
+            } else {
+                Log.e(TAG, "Config characteristic not found for writing RESET");
+            }
+        } else {
+            Log.e(TAG, "Service not found for writing RESET");
+        }
     }
 
     private void startScanning() {
@@ -337,7 +393,13 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
             if (allGranted) {
-                startScanning();
+                if (isLocationServiceEnabled()) {
+                    startScanning();
+                } else {
+                    Toast.makeText(this, "Please enable Location Services to scan for BLE devices.", Toast.LENGTH_LONG).show();
+                    Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+                    startActivity(intent);
+                }
             } else {
                 Toast.makeText(this, "Bluetooth scan permissions are required to discover devices.", Toast.LENGTH_SHORT).show();
             }
