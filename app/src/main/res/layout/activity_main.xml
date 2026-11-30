@@ -105,7 +105,18 @@
             android:layout_weight="1"
             android:text="Connect"
             android:backgroundTint="#000"
-            android:layout_marginEnd="8dp" />
+            android:layout_marginEnd="4dp" />
+
+        <Button
+            android:id="@+id/disconnectbutton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Disconnect"
+            android:backgroundTint="#B71C1C"
+            android:enabled="false"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp" />
 
         <Button
             android:id="@+id/resetbutton"
@@ -114,7 +125,7 @@
             android:layout_weight="1"
             android:text="Reset Data"
             android:backgroundTint="#000"
-            android:layout_marginStart="8dp" />
+            android:layout_marginStart="4dp" />
     </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

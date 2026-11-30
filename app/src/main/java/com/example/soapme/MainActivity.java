@@ -54,8 +54,10 @@ public class MainActivity extends AppCompatActivity {
     private TextView statusTextView;
     private TextView dataTextView;
     private Button connectButton;
+    private Button disconnectButton;
     private Button resetButton;
     private boolean isScanning = false;
+    private boolean isConnected = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     // Required UUIDs matched with Arduino sketch
@@ -114,17 +116,19 @@ public class MainActivity extends AppCompatActivity {
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.i(TAG, "Disconnected from GATT server.");
+                    isConnected = false;
                     runOnUiThread(() -> {
                         statusTextView.setText("Disconnected!");
-                        resetButton.setEnabled(false);
+                        setUiConnected(false);
                     });
                     closeGatt();
                 }
             } else {
                 Log.e(TAG, "GATT Connection failed with status code: " + status);
+                isConnected = false;
                 runOnUiThread(() -> {
                     statusTextView.setText("Connection failed. Error Code: " + status);
-                    resetButton.setEnabled(false);
+                    setUiConnected(false);
                 });
                 closeGatt();
             }
@@ -153,9 +157,10 @@ public class MainActivity extends AppCompatActivity {
                             if (descriptor != null) {
                                 descriptor.setValue(android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
                                 gatt.writeDescriptor(descriptor);
+                                isConnected = true;
                                 runOnUiThread(() -> {
                                     statusTextView.setText("Connected to device.\nReceiving dynamic updates...");
-                                    resetButton.setEnabled(true);
+                                    setUiConnected(true);
                                 });
                             }
                         } catch (SecurityException e) {
@@ -239,8 +244,10 @@ public class MainActivity extends AppCompatActivity {
         statusTextView = findViewById(R.id.statusTextView);
         dataTextView = findViewById(R.id.dataTextView);
         connectButton = findViewById(R.id.connectbutton);
+        disconnectButton = findViewById(R.id.disconnectbutton);
         resetButton = findViewById(R.id.resetbutton);
         resetButton.setEnabled(false);
+        disconnectButton.setEnabled(false);
 
         BluetoothManager bluetoothManager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bluetoothManager != null) {
@@ -264,9 +271,35 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        disconnectButton.setOnClickListener(v -> {
+            disconnectDevice();
+        });
+
         resetButton.setOnClickListener(v -> {
             sendResetCommand();
         });
+    }
+
+    private void disconnectDevice() {
+        stopScanning();
+        if (bluetoothGatt != null) {
+            try {
+                bluetoothGatt.disconnect();
+            } catch (SecurityException e) {
+                Log.e(TAG, "Security exception when disconnecting", e);
+            }
+        }
+        isConnected = false;
+        closeGatt();
+        statusTextView.setText("Disconnected");
+        dataTextView.setText("0.00");
+        setUiConnected(false);
+    }
+
+    private void setUiConnected(boolean connected) {
+        connectButton.setEnabled(!connected);
+        disconnectButton.setEnabled(connected);
+        resetButton.setEnabled(connected);
     }
 
     private boolean isLocationServiceEnabled() {
